@@ -212,7 +212,10 @@ def schedule(backend: Backend, fw: dict, rev: dict, device: str, *, runtime: str
     }, {
         "artifacts": {"firmware": build["artifacts"]["firmware"]},
         "integrity": {"sha256": {"firmware": fw["image"]["sha256"]}},
-        "tests": [{"id": "openwrt-tests", "type": "pytest", "parameters": tests, "timeout_s": 1800}],
+        # a run takes up to ~25 min, plus up to 45 min waiting for the lab's
+        # shared probes (openwrt-tests' PROBE_WAIT_TIMEOUT) when other DUTs
+        # hold them
+        "tests": [{"id": "openwrt-tests", "type": "pytest", "parameters": tests, "timeout_s": 5400}],
         "environment": {"platform": device, "arch": fw["arch_packages"],
                         "requirements": fw["features"]},
     })
