@@ -16,7 +16,17 @@ owci schedule --device openwrt_one --firmware ./openwrt-...-initramfs.itb \
 owci status <job id> [--wait]
 owci discard <job id> --reason "lab: broken power supply"   # hide it; --undo shows it again
 owci discard <job id> --reason "..." --reschedule [--wait]  # and run it again
+owci rerun [--device openwrt_one] [--days 7] [--result fail] [--again] [--dry-run]
+                                                       # your latest failed runs, again
 ```
+
+`rerun` runs your latest failed jobs again: of your jobs from the last
+`--days`, it takes the newest one per device and branch, and if that one is
+done with a `--result` (default `fail` and `incomplete`), it creates a new run
+of it like `discard --reschedule` does, but leaves the old run as it is. Runs
+that are discarded or already a rerun are skipped (`--again` reruns those too).
+Only your own jobs count, so run it as the `ci` user to rerun official ones.
+Exit 1 if a rerun couldn't be created.
 
 `discard` is for runs that failed on a hardware fault, not the firmware: the
 web UI leaves them out of the device overview, device and lab pages (the run's

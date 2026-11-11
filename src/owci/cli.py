@@ -6,6 +6,7 @@
       --title "mt76: fix 160 MHz" --url <pull request> --commit <sha> --wait
   owci status <job id>
   owci discard <job id> --reason "lab: broken power supply" [--reschedule]
+  owci rerun --dry-run                                      # latest failed job per device
 
 Settings and tokens come from kci's kernelci.toml (see settings.py).
 """
@@ -14,13 +15,14 @@ from __future__ import annotations
 
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import click
 
 from . import firmware, settings as settings_mod
 from .firmware import JobError, NothingToTest
-from .jobs import (Backend, discard as discard_job, existing_job, reschedule as reschedule_job,
-                   schedule as create_jobs, trigger)
+from .jobs import (Backend, discard as discard_job, existing_job, latest_jobs,
+                   reschedule as reschedule_job, schedule as create_jobs, trigger)
 
 POLL_S = 30
 
@@ -144,6 +146,62 @@ def discard(settings_path, job_id, reason, undo, reschedule, wait):
         sys.exit(f"owci: {e}")
     if wait:
         sys.exit(wait_for(backend, s, new["id"]))
+
+
+@cli.command()
+@click.option("--device", help="only this device (default: all your devices)")
+@click.option("--days", default=7, show_default=True, type=int,
+              help="look at jobs created in the last N days")
+@click.option("--result", "results", multiple=True, default=("fail", "incomplete"),
+              type=click.Choice(["fail", "incomplete"]), show_default=True,
+              help="results to run again, repeatable")
+@click.option("--again", is_flag=True, help="also run reruns again that failed (default: one retry)")
+@click.option("--dry-run", is_flag=True, help="only show what would be run again")
+@click.pass_obj
+def rerun(settings_path, device, days, results, again, dry_run):
+    """Run your latest failed jobs again, one per device and branch.
+
+    Only the newest job of each device and branch counts: if it is still
+    waiting, running, passed or discarded, nothing happens. A rerun goes back
+    to the old job's pool or lab, with the same build and tests
+    (data.misc.rerun_of: the old job). The old job stays as it is. Run it as
+    the user who scheduled the jobs (e.g. ci for the official runs).
+    """
+    s = settings_mod.load(settings_path)
+    backend = Backend(s)
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    try:
+        jobs = latest_jobs(backend, since, device)
+    except JobError as e:
+        sys.exit(f"owci: {e}")
+    click.echo(f"owci: {len(jobs)} devices × branches with jobs by {backend.user} "
+               f"in the last {days} days" + (" (dry run)" if dry_run else ""))
+    errors = 0
+    for job in jobs:
+        data = job.get("data") or {}
+        misc = data.get("misc") or {}
+        label = f"{data.get('platform')} {data['kernel_revision'].get('describe', '')}"
+        result = job.get("result") or job["state"]
+        if job["state"] != "done" or result not in results:
+            continue
+        if misc.get("discarded"):
+            click.echo(f"  {label:48} {result}, discarded: skipped")
+            continue
+        if misc.get("rerun_of") and not again:
+            click.echo(f"  {label:48} {result}, already a rerun of {misc['rerun_of']}: skipped")
+            continue
+        if dry_run:
+            click.echo(f"  {label:48} {result}: would rerun {job['id']}")
+            continue
+        try:
+            new = reschedule_job(backend, job)
+        except JobError as e:
+            click.echo(f"  {label:48} {result}: error: {e}")
+            errors += 1
+            continue
+        click.echo(f"  {label:48} {result}: created {new['id']} (rerun of {job['id']})")
+        click.echo(f"    {result_url(s, new['id'])}")
+    sys.exit(1 if errors else 0)
 
 
 def wait_for(backend: Backend, s, job_id: str) -> int:

@@ -221,6 +221,28 @@ def schedule(backend: Backend, fw: dict, rev: dict, device: str, *, runtime: str
     })
 
 
+def latest_jobs(backend: Backend, since: datetime, device: str | None = None) -> list[dict]:
+    """The user's newest job per device and branch created after `since`
+    (newest per branch: SNAPSHOT, a release and its branch snapshot are
+    separate lines of results). Only the user's own: a rerun goes below the
+    old job's build, and we never attach to another user's nodes."""
+    params = {"kind": "job", "name": "openwrt-tests", "owner": backend.user,
+              "created__gt": since.strftime("%Y-%m-%dT%H:%M:%S")}
+    if device:
+        params["data.platform"] = device
+    try:
+        found = backend.api.node.findfast(params)
+    except Exception as e:
+        raise JobError(f"API: finding jobs: {e}") from e
+    newest: dict[tuple[str, str], dict] = {}
+    for job in found:
+        data = job.get("data") or {}
+        key = (data.get("platform") or "", (data.get("kernel_revision") or {}).get("branch") or "")
+        if key not in newest or job["created"] > newest[key]["created"]:
+            newest[key] = job
+    return [newest[key] for key in sorted(newest)]
+
+
 def reschedule(backend: Backend, job: dict) -> dict:
     """A new available job like `job` (same build, device, tests and trigger,
     data.misc.rerun_of: its id), e.g. after discarding it. It goes back to the
