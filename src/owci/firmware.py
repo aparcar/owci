@@ -97,7 +97,8 @@ def device_info(tests: str, device: str) -> dict:
         "profile": meta["profile"],
         "image": meta.get("image") or {},
         "features": ((data.get("targets") or {}).get("main") or {}).get("features") or [],
-        # only tested on snapshots (e.g. no image in releases yet)
+        # only tested on main snapshots (e.g. support not in a release
+        # branch yet; 25.12-SNAPSHOT is a release branch)
         "snapshots_only": bool(meta.get("snapshots_only")),
     }
 
@@ -124,8 +125,8 @@ def profiles_json(release: str, target: str) -> dict | None:
 def resolve_official(tests: str, release: str, device: str) -> dict:
     """The device's image in a release (same choice as healthcheck.sh)."""
     info = device_info(tests, device)
-    if info["snapshots_only"] and not is_snapshot(release):
-        raise NothingToTest(f"{device} is only tested on snapshots")
+    if info["snapshots_only"] and release != "SNAPSHOT":
+        raise NothingToTest(f"{device} is only tested on main snapshots")
     image_type = info["image"].get("type", "kernel")
     image_fs = info["image"].get("filesystem")
     profiles = profiles_json(release, info["target"])
